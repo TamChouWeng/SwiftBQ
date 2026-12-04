@@ -109,7 +109,12 @@ export const mapVersionFromDB = (dbVersion: any): ProjectVersion => ({
   masterSnapshot: dbVersion.master_list_snapshot || [],
   snapshotLoaded: 'master_list_snapshot' in dbVersion,
   termsConditions: dbVersion.terms_and_conditions || '',
+  quoteNo: dbVersion.quote_no ?? null,
 });
+
+// Displayed quotation number: the version's own, else the legacy project number.
+export const getQuoteNo = (project?: Project | null, version?: ProjectVersion | null) =>
+  version?.quoteNo || project?.quoteId || '';
 
 export const mapVersionToDB = (version: Partial<ProjectVersion>, projectId: string) => {
   const dbVersion: any = {
@@ -119,6 +124,7 @@ export const mapVersionToDB = (version: Partial<ProjectVersion>, projectId: stri
   if (version.name) dbVersion.version_name = version.name;
   if (version.masterSnapshot) dbVersion.master_list_snapshot = version.masterSnapshot;
   if (version.termsConditions !== undefined) dbVersion.terms_and_conditions = version.termsConditions;
+  if (version.quoteNo !== undefined) dbVersion.quote_no = version.quoteNo;
   return dbVersion;
 };
 
@@ -721,7 +727,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       .select(`
         *,
         project_versions (
-          id, project_id, version_name, created_at, terms_and_conditions
+          id, project_id, version_name, created_at, terms_and_conditions, quote_no
         )
       `)
       .eq('user_id', user.id) // Filter by User
@@ -1076,6 +1082,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
 
   // --- Project Actions ---
+  // Next number from the company-wide counter (DB function next_quote_no). null on failure.
+  const nextQuoteNo = async (): Promise<string | null> => {
+    const { data, error } = await supabase.rpc('next_quote_no');
+    if (error) console.error('next_quote_no failed:', error);
+    return error ? null : (data as string);
+  };
+
   const addProject = async (project: Project) => {
     // Inject User ID
     if (!user || !user.id) {
@@ -1108,7 +1121,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // DB Insert
     try {
-      const dbProject = mapProjectToDB(projectWithUser);
+      // The number lives on the version; projects.quote_id stays null for new projects.
+      let quoteNo = await nextQuoteNo();
+      if (!quoteNo) alert('Could not assign a quotation number. Please type one on the Quotation page.');
+
+      const dbProject = mapProjectToDB({ ...projectWithUser, quoteId: null });
       // ... db call ...
       const { data, error } = await supabase
         .from('projects')
@@ -1119,8 +1136,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (error) console.error('Error adding project:', error);
 
       // Create initial version in DB too
-      const dbVersion = mapVersionToDB(initialVersion, project.id);
-      await supabase.from('project_versions').insert(dbVersion);
+      let { error: vError } = await supabase.from('project_versions')
+        .insert(mapVersionToDB({ ...initialVersion, quoteNo }, project.id));
+      if (vError?.code === '23505') {
+        // Someone typed that number by hand in the meantime — take the next one.
+        quoteNo = await nextQuoteNo();
+        ({ error: vError } = await supabase.from('project_versions')
+          .insert(mapVersionToDB({ ...initialVersion, quoteNo }, project.id)));
+      }
+      if (vError) console.error('Error adding version:', vError);
+      else if (quoteNo) {
+        setProjects(prev => prev.map(p => p.id !== project.id ? p : {
+          ...p, versions: p.versions.map(v => v.id === initialVersion.id ? { ...v, quoteNo } : v)
+        }));
+      }
 
     } catch (err) {
       console.error(err);
@@ -1182,11 +1211,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const sourceVersions = sourceVersionsRes.data.map(mapVersionFromDB);
     const allSourceItems = sourceItemsRes.data.map(mapBQItemFromDB);
 
+    // One new quotation number per copied version, taken in version order before inserting anything.
+    const quoteNos: string[] = [];
+    for (const _ of sourceVersions) {
+      const q = await nextQuoteNo();
+      if (!q) {
+        alert('Could not get a new quotation number. Please check your connection and try again.');
+        return;
+      }
+      quoteNos.push(q);
+    }
+
     const newProjectName = `${sourceProject.projectName} (Copy)`;
 
     // 1. Create New Project
     const dbProject = mapProjectToDB({
       ...sourceProject,
+      quoteId: null, // numbers live on the versions
       projectName: newProjectName,
       date: new Date().toISOString()
     });
@@ -1201,10 +1242,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const newVersions: ProjectVersion[] = [];
 
-    for (const ver of sourceVersions) {
+    for (const [i, ver] of sourceVersions.entries()) {
       // Create Version
       const dbVer = mapVersionToDB({
         ...ver,
+        quoteNo: quoteNos[i],
         name: ver.name,
         masterSnapshot: ver.masterSnapshot, // Copy snapshot
         termsConditions: ver.termsConditions // Copy T&C
@@ -1274,18 +1316,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sourceSnapshot = srcRow.master_list_snapshot || [];
     }
 
+    // Every copied version gets its own new number from the counter.
+    const quoteNo = await nextQuoteNo();
+    if (!quoteNo) {
+      alert('Could not get a new quotation number. Please check your connection and try again.');
+      return;
+    }
+
     // 1. Create Version in DB
     const dbVer = mapVersionToDB({
+      id: explicitNewVersionId, // the caller already switched to this id
       name: newVersionName,
       masterSnapshot: sourceSnapshot,
-      termsConditions: sourceVersion.termsConditions // Copy T&C
+      termsConditions: sourceVersion.termsConditions, // Copy T&C
+      quoteNo
     }, projectId);
-    delete dbVer.id;
 
     const { data: vData, error: vError } = await supabase.from('project_versions').insert(dbVer).select().single();
 
     if (vError || !vData) {
       console.error('Error creating version:', vError);
+      alert('Could not create the version. Please try again.');
       return;
     }
 
@@ -1880,12 +1931,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const commitVersionEdits = async () => {
     if (Object.keys(versionEdits).length === 0) return;
 
+    // Committed quotation numbers before this save, so a rejected edit can be put back.
+    const prevQuote: Record<string, { quoteNo: string | null; shown: string }> = {};
+    projects.forEach(p => p.versions.forEach(v => {
+      if (versionEdits[v.id]?.quoteNo !== undefined) prevQuote[v.id] = { quoteNo: v.quoteNo ?? null, shown: getQuoteNo(p, v) };
+    }));
+    const revertQuoteNo = (versionId: string) => setProjects(prev => prev.map(p => ({
+      ...p,
+      versions: p.versions.map(v => v.id === versionId ? { ...v, quoteNo: prevQuote[versionId]?.quoteNo ?? null } : v)
+    })));
+
     // 1. Optimistic
     setProjects(prev => prev.map(p => ({
       ...p,
       versions: p.versions.map(v => {
         if (versionEdits[v.id]) {
-          return { ...v, ...versionEdits[v.id] };
+          const e = versionEdits[v.id];
+          return { ...v, ...e, ...(e.quoteNo !== undefined && { quoteNo: e.quoteNo?.trim() || v.quoteNo }) };
         }
         return v;
       })
@@ -1895,15 +1957,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const editsToSave = { ...versionEdits };
     setVersionEdits({});
 
-    for (const [versionId, updates] of Object.entries(editsToSave)) {
+    for (const [versionId, edit] of Object.entries(editsToSave)) {
+      let updates = edit as Partial<ProjectVersion>;
+      const typed = updates.quoteNo?.trim();
+      if (updates.quoteNo !== undefined) {
+        const { quoteNo: _, ...rest } = updates;
+        if (!typed) {
+          updates = rest;
+          revertQuoteNo(versionId);
+          alert(`Quotation number can't be empty. It has been changed back to "${prevQuote[versionId]?.shown}".`);
+        } else if (typed === prevQuote[versionId]?.shown) {
+          updates = rest; // unchanged; don't pin a shared legacy number onto this version
+          revertQuoteNo(versionId);
+        } else {
+          updates = { ...rest, quoteNo: typed };
+        }
+      }
+
       // project_id is deleted after mapVersionToDB anyway, so we don't need to look it up.
       // Previously, a failed lookup silently skipped the DB write entirely.
       const dbUpdates = mapVersionToDB(updates, '');
       delete dbUpdates.project_id;
       delete dbUpdates.id;
+      if (Object.keys(dbUpdates).length === 0) continue;
 
       const { error } = await supabase.from('project_versions').update(dbUpdates).eq('id', versionId);
-      if (error) console.error("Error saving version T&C:", error);
+      if (error && dbUpdates.quote_no !== undefined) {
+        // Uniqueness is checked by the DB trigger on Save (error 23505): put the old number back
+        // and still save the other fields of this version.
+        revertQuoteNo(versionId);
+        alert(error.code === '23505'
+          ? `Quotation number "${typed}" is already used. It has been changed back to "${prevQuote[versionId]?.shown}".`
+          : 'Could not save the quotation number. Please try again.');
+        delete dbUpdates.quote_no;
+        if (Object.keys(dbUpdates).length > 0) {
+          const { error: retryError } = await supabase.from('project_versions').update(dbUpdates).eq('id', versionId);
+          if (retryError) console.error("Error saving version:", retryError);
+        }
+      } else if (error) console.error("Error saving version T&C:", error);
     }
   };
 

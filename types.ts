@@ -59,6 +59,7 @@ export interface ProjectVersion {
   // bulk of the payload); [] alone can't tell "not loaded" from "really empty".
   snapshotLoaded?: boolean;
   termsConditions?: string; // Dynamic T&C
+  quoteNo?: string | null; // Per-version quotation number; null = legacy version, shows project.quoteId
 }
 
 export interface Project {
@@ -70,7 +71,7 @@ export interface Project {
   clientAddress: string;
   date: string;
   validityPeriod: string;
-  quoteId: string; // Keeping for reference
+  quoteId: string | null; // Legacy number; new projects (Beta 3.9.4+) store null
   versions: ProjectVersion[]; // New: List of versions
   discount?: number; // Special Discount
   sst?: number; // SST Percentage

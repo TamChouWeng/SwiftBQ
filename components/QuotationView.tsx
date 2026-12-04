@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useEffect, useRef, useLayoutEffect } from 'react';
 import { Download, FileText, AlertCircle, ArrowLeft, Search, Calendar, Clock, User, ChevronDown, Save, RotateCcw, ArrowUpDown } from 'lucide-react';
-import { useAppStore } from '../store';
+import { useAppStore, getQuoteNo } from '../store';
 import { AppLanguage, BQItem } from '../types';
 import { TRANSLATIONS } from '../constants';
 import { jsPDF } from 'jspdf';
@@ -141,6 +141,10 @@ const QuotationView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
         const ver = activeProject.versions.find(v => v.id === selectedVersionId);
         return ver?.termsConditions || '';
     }, [activeProject, selectedVersionId, versionEdits]);
+
+    // Quotation number of the selected version (unsaved edit first, like the T&C above)
+    const displayQuoteNo = (selectedVersionId ? versionEdits?.[selectedVersionId]?.quoteNo : undefined)
+        ?? getQuoteNo(activeProject, activeProject?.versions.find(v => v.id === selectedVersionId));
 
     const handleTermsChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
         if (!selectedVersionId) return;
@@ -469,7 +473,7 @@ const QuotationView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
             doc.setFontSize(8);
             doc.text('Quote #:', rightColX, quoteY);
             doc.setFont('helvetica', 'normal');
-            doc.text(activeProject.quoteId, rightColX + 20, quoteY);
+            doc.text(displayQuoteNo, rightColX + 20, quoteY);
             quoteY += 5;
 
             doc.setFont('helvetica', 'bold');
@@ -812,7 +816,8 @@ const QuotationView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
             // 6. SAVE PDF
             // =============================================
 
-            doc.save(`Quotation-${activeProject.quoteId || 'draft'}.pdf`);
+            // Free-text numbers may contain characters that aren't allowed in file names.
+            doc.save(`Quotation-${displayQuoteNo.trim().replace(/[\\/:*?"<>|]/g, '-') || 'draft'}.pdf`);
 
         } catch (err) {
             console.error("PDF Export Failed", err);
@@ -1023,6 +1028,19 @@ const QuotationView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
                         </div>
                     </div>
 
+                    {/* Quotation Number (per version; uniqueness is checked on Save) */}
+                    <div className="flex flex-col items-end sm:items-start">
+                        <label className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1 uppercase">Quotation No.</label>
+                        <input
+                            type="text"
+                            value={displayQuoteNo}
+                            onChange={(e) => selectedVersionId && setVersionEdit(selectedVersionId, { quoteNo: e.target.value })}
+                            disabled={!selectedVersionId}
+                            placeholder="Assigning number…"
+                            className="w-44 bg-white dark:bg-slate-800 border border-gray-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 text-sm rounded-lg px-3 py-2 focus:ring-2 focus:ring-primary-500 focus:outline-none font-medium"
+                        />
+                    </div>
+
                     <div className="flex gap-2 mt-4 sm:mt-0">
                         {/* Undo Button */}
                         <button
@@ -1148,7 +1166,7 @@ const QuotationView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
                                                     <tbody>
                                                         <tr>
                                                             <td className="w-24 font-semibold align-top py-0.5">Quote #:</td>
-                                                            <td className="align-top py-0.5">{activeProject?.quoteId}</td>
+                                                            <td className="align-top py-0.5">{displayQuoteNo}</td>
                                                         </tr>
                                                         <tr>
                                                             <td className="w-24 font-semibold align-top py-0.5">Date:</td>
