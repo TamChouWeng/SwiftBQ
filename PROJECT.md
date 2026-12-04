@@ -63,6 +63,7 @@ SwiftBQ leverages **Supabase** (PostgreSQL) for robust cloud persistence and aut
 - **Row Level Security (RLS)**: Ensures data privacy by strictly isolating records based on `user_id`.
 - **Tables Structure**:
   - `master_list_items`: Global price book.
-  - `projects` & `project_versions`: Project metadata and version snapshots.
+  - `projects` & `project_versions`: Project metadata and version snapshots. Each version has its own quotation number (`project_versions.quote_no`); older versions without one show the legacy `projects.quote_id`.
+  - `quote_counter`: Single-row company-wide quotation number counter, only advanced by the `next_quote_no()` function. Not readable by the app's public key. A trigger on `project_versions` rejects duplicate quotation numbers (error 23505).
   - `bq_items`: Individual bill of quantities items linked to versions.
   - `profiles`: User settings and signatures.

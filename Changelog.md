@@ -7,7 +7,7 @@ All notable changes to SwiftBQ will be documented in this file.
 ### List Usability
 - **Larger Pages**: "Rows per page" in the Master List and the BQ Builder Catalog now also offers 500 and 1000.
 - **Catalog Sorting**: The BQ Builder Catalog has the same Sort button as the Master List (up to 3 levels: Category, Item, REX SC (FOB); default Category A→Z). Both pages now share one `SortLevelsButton` component. The Review tab keeps its drag-and-drop order.
-- **Separate Search Boxes**: In the BQ Builder, the project list search and the item search inside a project are now independent, so text typed in one no longer appears in the other.
+- **Separate Search Boxes**: In the BQ Builder, the project list search and the item search inside a project are now independent, so text typed in one no longer appears in the other. The item search also starts empty each time a different project is opened.
 
 ## [Beta 3.9.4]
 

@@ -488,6 +488,11 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
         return items;
     }, [resolvedActiveItems, selectedCategory, searchQuery]);
 
+    // Each project starts with an empty item search (it used to carry over from the last project)
+    useEffect(() => {
+        setSearchQuery('');
+    }, [currentProjectId]);
+
     // Reset page when filters change
     useEffect(() => {
         setCurrentPage(1);
