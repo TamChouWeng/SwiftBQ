@@ -2,6 +2,16 @@
 
 All notable changes to SwiftBQ will be documented in this file.
 
+## [Beta 3.9.4]
+
+### Per-Version Quotation Number
+- **Distinct Number Per Version**: Each version now has its own quotation number (`project_versions.quote_no`). Create Project, Copy Version and Duplicate Project (one per copied version) each take the next number from a company-wide counter (DB function `next_quote_no()`), replacing the old `Q-<year>-<project count + 1001>` formula that produced repeated numbers.
+- **New-Year Reset**: The first number of a new year (Malaysia time) is `Q-<year>-00001`; the digits grow by themselves past 99999. Numbers already in use are skipped.
+- **Free-Text Edit in Quotation View**: A "Quotation No." box next to "Select SST to Apply" edits the selected version's number. Manual edits never move the counter. On Save the number is checked against every other version (case- and space-insensitive); a duplicate or blank number shows a popup and reverts to the previous value.
+- **Legacy Data Untouched**: Existing versions keep showing their project's original number until edited. No existing rows were changed.
+- **Validity Status**: The Add/Edit Client window shows "Validity days remaining: N" with a tick, or "Not valid" with a cross, from Date + Validity Period compared with today.
+- **Safe PDF File Names**: Characters not allowed in file names are replaced with "-" in the exported PDF name.
+
 ## [Beta 3.9.3]
 
 ### Lazy Loading & DB Statement Timeout Prevention

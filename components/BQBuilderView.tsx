@@ -1,6 +1,6 @@
 
 import React, { useMemo, useState, useRef, useEffect } from 'react';
-import { Plus, Trash2, ArrowLeft, FolderPlus, Search, Calendar, User, Clock, FileText, Edit2, X, ArrowUpDown, LayoutTemplate, Eye, EyeOff, Layers, CheckSquare, GripVertical, AlertTriangle, Copy, ChevronDown, Save, ChevronLeft, ChevronRight, Filter, ListFilter, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, ArrowLeft, FolderPlus, Search, Calendar, User, Clock, FileText, Edit2, X, ArrowUpDown, LayoutTemplate, Eye, EyeOff, Layers, CheckSquare, GripVertical, AlertTriangle, Copy, ChevronDown, Save, ChevronLeft, ChevronRight, Filter, ListFilter, RefreshCw, CheckCircle, XCircle } from 'lucide-react';
 import { useAppStore, calculateDerivedFields } from '../store';
 import { AppLanguage, Project, BQItem, MasterItem, PriceField } from '../types';
 import { TRANSLATIONS } from '../constants';
@@ -662,7 +662,7 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
                 clientAddress: projectForm.clientAddress || '',
                 date: projectForm.date || new Date().toISOString().split('T')[0],
                 validityPeriod: projectForm.validityPeriod || '30',
-                quoteId: `Q-${new Date().getFullYear()}-${projects.length + 1001}`,
+                quoteId: null, // the store gets the number from the DB counter, per version
                 versions: [] // Will be handled by store
             };
             addProject(project);
@@ -1189,6 +1189,23 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
                                 </div>
                             </div>
                         </div>
+                        {(() => {
+                            // Days left = (date + validity) − today, in local calendar days.
+                            const [y, m, d] = (projectForm.date || '').slice(0, 10).split('-').map(Number);
+                            const validity = Number(projectForm.validityPeriod);
+                            if (!y || !m || !d || !(validity > 0)) return null;
+                            const today = new Date(); today.setHours(0, 0, 0, 0);
+                            const left = Math.round((new Date(y, m - 1, d + validity).getTime() - today.getTime()) / 86400000);
+                            return left >= 1 ? (
+                                <div className="flex items-center gap-2 text-sm font-medium text-green-600 dark:text-green-400">
+                                    <CheckCircle size={18} /> Validity days remaining: {left}
+                                </div>
+                            ) : (
+                                <div className="flex items-center gap-2 text-sm font-medium text-red-600 dark:text-red-400">
+                                    <XCircle size={18} /> Not valid
+                                </div>
+                            );
+                        })()}
                     </div>
                     <div className="p-6 bg-gray-50 dark:bg-slate-700/30 flex justify-end gap-3 shrink-0">
                         <button onClick={() => setIsProjectModalOpen(false)} className="px-4 py-2 text-slate-600 dark:text-slate-300 hover:bg-gray-200 dark:hover:bg-slate-600 rounded-lg transition-colors">Cancel</button>
