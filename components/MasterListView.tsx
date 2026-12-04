@@ -1,9 +1,9 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   Plus, Trash2, Search, ChevronLeft, ChevronRight, Filter,
-  X, Eye, LayoutTemplate, Check, EyeOff, Save, Edit2,
-  ArrowUpDown, ArrowUp, ArrowDown
+  X, Eye, LayoutTemplate, Check, EyeOff, Save, Edit2
 } from 'lucide-react';
+import SortLevelsButton, { SortLevel, sortByLevels } from './SortLevelsButton';
 import { useAppStore, calculateDerivedFields } from '../store';
 import { AppLanguage, MasterItem, PriceField } from '../types';
 import { TRANSLATIONS } from '../constants';
@@ -41,10 +41,9 @@ const MasterListView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => 
   // Dropdown States
   const [showFilterDropdown, setShowFilterDropdown] = useState(false);
   const [showColumnDropdown, setShowColumnDropdown] = useState(false);
-  const [showSortDropdown, setShowSortDropdown] = useState(false);
 
   // Sort State
-  const [sortConfig, setSortConfig] = useState<Array<{ column: string; direction: 'asc' | 'desc' }>>([
+  const [sortConfig, setSortConfig] = useState<SortLevel[]>([
     { column: 'category', direction: 'asc' }
   ]);
 
@@ -199,32 +198,7 @@ const MasterListView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => 
   }, [masterData, selectedCategories, selectedTypes, searchQuery]);
 
   // 4. Sort Data
-  const sortedData = useMemo(() => {
-    const sortableItems = [...filteredData];
-
-    // ponytail: multi-column sorting up to 3 levels, stable search priority
-    sortableItems.sort((a, b) => {
-      for (const criterion of sortConfig) {
-        const col = criterion.column as keyof MasterItem;
-        const aValue = a[col];
-        const bValue = b[col];
-
-        let comparison = 0;
-        if (typeof aValue === 'string' && typeof bValue === 'string') {
-          comparison = aValue.localeCompare(bValue);
-        } else if (typeof aValue === 'number' && typeof bValue === 'number') {
-          comparison = aValue - bValue;
-        }
-
-        if (comparison !== 0) {
-          return criterion.direction === 'asc' ? comparison : -comparison;
-        }
-      }
-      return 0;
-    });
-
-    return sortableItems;
-  }, [filteredData, sortConfig]);
+  const sortedData = useMemo(() => sortByLevels(filteredData, sortConfig), [filteredData, sortConfig]);
 
   // 5. Paginate
   const totalPages = Math.ceil(sortedData.length / itemsPerPage);
@@ -434,88 +408,7 @@ const MasterListView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => 
             />
           </div>
 
-          {/* Sort Button (Square) */}
-          <div className="relative">
-            <button
-              onClick={() => setShowSortDropdown(!showSortDropdown)}
-              className={`w-10 h-10 flex items-center justify-center rounded-lg border transition-colors ${showSortDropdown
-                ? 'bg-primary-50 border-primary-500 text-primary-600 dark:bg-primary-900/20 dark:border-primary-400 dark:text-primary-400'
-                : 'bg-white dark:bg-slate-800 border-gray-200 dark:border-slate-700 hover:bg-gray-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300'
-                }`}
-              title="Sort Data"
-            >
-              <ArrowUpDown size={20} />
-            </button>
-
-            {/* Sort Dropdown */}
-            {showSortDropdown && (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setShowSortDropdown(false)} />
-                <div className="absolute right-0 top-full mt-2 w-72 bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-gray-100 dark:border-slate-600 z-20 p-4 flex flex-col gap-3 animate-fade-in">
-                  <div className="text-sm font-semibold text-slate-900 dark:text-white">Sort Levels</div>
-                  <div className="flex flex-col gap-2">
-                    {sortConfig.map((item, index) => (
-                      <div key={index} className="flex items-center gap-2">
-                        <select
-                          value={item.column}
-                          onChange={(e) => {
-                            const next = [...sortConfig];
-                            next[index] = { ...next[index], column: e.target.value };
-                            setSortConfig(next);
-                          }}
-                          className="flex-1 bg-gray-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-600 rounded-lg px-2 py-1.5 text-xs focus:ring-2 focus:ring-primary-500 focus:outline-none dark:text-white cursor-pointer"
-                        >
-                          <option value="category" disabled={sortConfig.some((s, idx) => idx !== index && s.column === 'category')}>Category</option>
-                          <option value="itemName" disabled={sortConfig.some((s, idx) => idx !== index && s.column === 'itemName')}>Item</option>
-                          <option value="rexScFob" disabled={sortConfig.some((s, idx) => idx !== index && s.column === 'rexScFob')}>REX SC (FOB)</option>
-                        </select>
-
-                        {/* Direction Toggle */}
-                        <button
-                          onClick={() => {
-                            const next = [...sortConfig];
-                            next[index] = { ...next[index], direction: next[index].direction === 'asc' ? 'desc' : 'asc' };
-                            setSortConfig(next);
-                          }}
-                          className="w-8 h-8 flex items-center justify-center rounded-lg border border-gray-200 dark:border-slate-600 hover:bg-gray-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition-colors shrink-0"
-                          title={item.direction === 'asc' ? 'Sort Ascending' : 'Sort Descending'}
-                        >
-                          {item.direction === 'asc' ? <ArrowUp size={14} /> : <ArrowDown size={14} />}
-                        </button>
-
-                        {/* Delete Button */}
-                        {sortConfig.length > 1 && (
-                          <button
-                            onClick={() => setSortConfig(sortConfig.filter((_, i) => i !== index))}
-                            className="w-8 h-8 flex items-center justify-center rounded-lg border border-transparent hover:bg-red-50 dark:hover:bg-red-900/20 text-slate-400 hover:text-red-500 transition-colors shrink-0"
-                            title="Remove sort level"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-
-                    {/* Add Sort Level Button */}
-                    {sortConfig.length < 3 && (
-                      <button
-                        onClick={() => {
-                          const keys = ['category', 'itemName', 'rexScFob'];
-                          const unused = keys.find(k => !sortConfig.some(s => s.column === k));
-                          if (unused) {
-                            setSortConfig([...sortConfig, { column: unused, direction: 'asc' }]);
-                          }
-                        }}
-                        className="mt-1 py-1.5 border border-dashed border-gray-300 dark:border-slate-600 rounded-lg text-xs text-primary-500 hover:bg-primary-50/50 dark:hover:bg-primary-950/20 font-medium transition-all text-center w-full flex items-center justify-center gap-1"
-                      >
-                        <Plus size={12} /> Add Sort Level
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
+          <SortLevelsButton sortConfig={sortConfig} setSortConfig={setSortConfig} />
 
           {/* Advanced Filter Button (Square) */}
           <div className="relative">
@@ -819,7 +712,7 @@ const MasterListView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => 
               onChange={(e) => setItemsPerPage(Number(e.target.value))}
               className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded px-2 py-1 focus:ring-1 focus:ring-primary-500 focus:outline-none"
             >
-              {[10, 20, 50, 100].map((num) => (
+              {[10, 20, 50, 100, 500, 1000].map((num) => (
                 <option key={num} value={num}>{num}</option>
               ))}
             </select>

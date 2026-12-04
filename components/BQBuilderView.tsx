@@ -6,6 +6,7 @@ import { AppLanguage, Project, BQItem, MasterItem, PriceField } from '../types';
 import { TRANSLATIONS } from '../constants';
 import SmartPriceCell from './SmartPriceCell';
 import FormattedNumberInput from './FormattedNumberInput';
+import SortLevelsButton, { SortLevel, sortByLevels } from './SortLevelsButton';
 import { DDP_STRATEGIES, SP_STRATEGIES, RSP_STRATEGIES } from '../pricingStrategies';
 import { formatNumber, formatPercent } from '../utils/formatters';
 import { getPriceValue, getPriceField } from '../utils/priceHelpers';
@@ -55,8 +56,11 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
     } = useAppStore();
 
     const t = TRANSLATIONS[currentLanguage];
-    const [searchQuery, setSearchQuery] = useState('');
+    const [searchQuery, setSearchQuery] = useState(''); // items in the open project (Catalog / Review)
+    const [projectSearchQuery, setProjectSearchQuery] = useState(''); // project list
     const [sortConfig, setSortConfig] = useState<{ key: SortKey; direction: SortDirection }>({ key: 'date', direction: 'desc' });
+    // Catalog sort levels, same control and default as Master List
+    const [catalogSort, setCatalogSort] = useState<SortLevel[]>([{ column: 'category', direction: 'asc' }]);
 
     // Pagination State (Catalog)
     const [currentPage, setCurrentPage] = useState(1);
@@ -458,8 +462,8 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
             });
         }
 
-        return items;
-    }, [catalogSource, selectedCategory, searchQuery, quantityFilterMode, activeItemsMap]);
+        return sortByLevels(items, catalogSort);
+    }, [catalogSource, selectedCategory, searchQuery, quantityFilterMode, activeItemsMap, catalogSort]);
 
     // Review tab's counterpart to filteredItems — same Search/Category controls, applied to
     // the already-added line items (resolvedActiveItems) instead of the full catalog.
@@ -487,7 +491,7 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
     // Reset page when filters change
     useEffect(() => {
         setCurrentPage(1);
-    }, [selectedCategory, searchQuery, itemsPerPage, quantityFilterMode]);
+    }, [selectedCategory, searchQuery, itemsPerPage, quantityFilterMode, catalogSort]);
 
     // Pagination Calculation
     const totalPages = Math.ceil(filteredItems.length / itemsPerPage);
@@ -506,8 +510,8 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
     // --- Project List Processing ---
     const filteredProjects = useMemo(() => {
         const filtered = projects.filter(p =>
-            p.projectName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            p.clientName.toLowerCase().includes(searchQuery.toLowerCase())
+            p.projectName.toLowerCase().includes(projectSearchQuery.toLowerCase()) ||
+            p.clientName.toLowerCase().includes(projectSearchQuery.toLowerCase())
         );
 
         return filtered.sort((a, b) => {
@@ -525,7 +529,7 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
             return 0;
         });
 
-    }, [projects, searchQuery, sortConfig]);
+    }, [projects, projectSearchQuery, sortConfig]);
 
     // --- Handlers ---
 
@@ -1378,8 +1382,8 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
                         <input
                             type="text"
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
+                            value={projectSearchQuery}
+                            onChange={(e) => setProjectSearchQuery(e.target.value)}
                             placeholder={t.searchProjects}
                             className="w-full pl-10 pr-4 py-3 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-primary-500 focus:outline-none dark:text-white"
                         />
@@ -1602,6 +1606,9 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
                         />
                     </div>
 
+                    {/* Sort - Catalog only (Review keeps its drag-and-drop order) */}
+                    {bqViewMode === 'catalog' && <SortLevelsButton sortConfig={catalogSort} setSortConfig={setCatalogSort} />}
+
                     <div className="relative">
                         <button
                             onClick={() => setShowCategoryDropdown(!showCategoryDropdown)}
@@ -1815,7 +1822,7 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
                                     onChange={(e) => setItemsPerPage(Number(e.target.value))}
                                     className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-600 rounded px-2 py-1 focus:ring-1 focus:ring-primary-500 focus:outline-none"
                                 >
-                                    {[10, 20, 50, 100].map((num) => (
+                                    {[10, 20, 50, 100, 500, 1000].map((num) => (
                                         <option key={num} value={num}>{num}</option>
                                     ))}
                                 </select>
