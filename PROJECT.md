@@ -16,7 +16,7 @@ SwiftBQ is a professional Bill of Quantities (BQ) and Quotation management syste
 ### User Experience & Performance
 - **Optimistic UI:** Provides a zero-latency experience for users. The BQ Builder saves data locally first, providing instantaneous feedback without waiting for network responses.
 - **High-Fidelity Quotation Preview:** Empowers teams to review exactly what clients will see. Replaced artificial DOM layouts with an embedded, real-time jsPDF engine preview that guarantees a pixel-perfect, 1:1 visual match with the exported document.
-- **Parallel Multi-Column Sorting:** Provides sequential, hierarchical sorting across key attributes (Category, Item name, and REX SC FOB prices) simultaneously, enabling granular and structured data views.
+- **Parallel Multi-Column Sorting:** Provides sequential, hierarchical sorting across key attributes (Category, Item name, and REX SC FOB prices) simultaneously, enabling granular and structured data views. Available in both the Master List and the BQ Builder Catalog (one shared control), with up to 1000 rows per page.
 - **Smart UI Infrastructure:** Prevents interface friction and data loss. Intelligent dropdowns adjust to viewport boundaries, and strict state management ensures inputs are reliably captured during complex strategy adjustments.
 - **Toolbar Parity & Project Refresh:** Search, Category filter, and Save are available from both the Catalog and Review tabs (previously Save/Search/Filter were Catalog-only). A Refresh button pulls all versions and BQ items for the active project from the server on demand, disabled while there are unsaved changes so it can't silently discard them.
 
