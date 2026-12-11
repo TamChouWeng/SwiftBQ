@@ -729,7 +729,9 @@ const QuotationView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
             // Terms Content
             doc.setFontSize(8);
             doc.setFont('helvetica', 'normal');
-            const termsLines = doc.splitTextToSize(displayTerms || 'N/A', contentWidth);
+            // ponytail: older templates used a run of ~60 spaces to fake a line break before "Payment Terms";
+            // print any run of 10+ spaces as a real line break (PDF only, stored text untouched).
+            const termsLines = doc.splitTextToSize((displayTerms || 'N/A').replace(/ {10,}/g, '\n'), contentWidth);
             doc.text(termsLines, marginLeft, currentY);
             currentY += (termsLines.length * 4) + 1;
 

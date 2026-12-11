@@ -24,7 +24,7 @@ All notable changes to SwiftBQ will be documented in this file.
 ### Default T&C Template in Settings
 - **Template Editor**: Settings → Company Information now has a "Default Terms & Conditions (template)" box. Each account keeps its own template (`profiles.default_tnc`). This release adds the editor; the Beta 3.8.4 note claiming it already existed was incorrect.
 - **New Projects Only**: The template is copied into a quotation when a new project is created. Existing quotations are never changed and stay editable on the Quotation page. Copy Version and Duplicate Project keep the source quotation's T&C.
-- **Real Line Break**: Templates that used a run of spaces to push "Payment Terms" onto a new line now use a real line break, so it starts on its own line in the PDF too.
+- **"Payment Terms" Line in the PDF**: Some templates (and quotations copied from them) use a long run of spaces to push "Payment Terms" onto a new line. The PDF now prints any run of 10 or more spaces in the T&C as a line break, so "Payment Terms" starts on its own line. Stored templates and quotations are not changed.
 
 ## [Beta 3.9.5]
 
