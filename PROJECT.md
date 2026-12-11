@@ -22,8 +22,10 @@ SwiftBQ is a professional Bill of Quantities (BQ) and Quotation management syste
 
 ### Financial Control & Security
 - **Dynamic Pricing Engine:** Accelerates the quoting process and margin analysis. Calculates prices on the fly using customizable formulas, allowing rapid toggling between distinct pricing strategies to assess margin impacts immediately.
-- **Advanced Taxation & Discount-Aware Margins:** Seamlessly apply Sales and Service Tax (SST) and Special Discounts directly from the Quotation View. Values are dynamically distributed across row-level items to calculate net margins proportionally, buffered in real-time via `pendingProjectEdits` for instantaneous UI calculations, and cleanly formatted into the exported PDF with high-fidelity address wrapping and alignment.
+- **Advanced Taxation & Discount-Aware Margins:** Seamlessly apply Sales and Service Tax (SST) and Special Discounts directly from the Quotation View. Since Beta 3.9.7 both are stored **per version** (`project_versions.discount` / `.sst`), edited on the Quotation page for the selected version, and copied by Copy Version and Duplicate Project. Values are dynamically distributed across row-level items to calculate net margins proportionally, buffered in real-time via `versionEdits` for instantaneous UI calculations, and cleanly formatted into the exported PDF with high-fidelity address wrapping and alignment.
+- **Default T&C Template:** Each account has its own "Default Terms & Conditions" template in Settings → Company Information (`profiles.default_tnc`). It is copied into a quotation only when a new project is created; existing quotations are never changed and stay editable on the Quotation page.
 - **Per-Version Quotation Numbers:** Every version carries its own unique quotation number, assigned from a company-wide counter (`next_quote_no()`) on project creation, version copy and project duplication, and resetting to `Q-<year>-00001` each new year. Numbers are free-text editable in the Quotation View, with uniqueness enforced by a database trigger on Save (duplicates are rejected and reverted). The Add/Edit Client window shows the remaining validity days.
+- **Version Data Link:** A Quotation View button copies a read-only, no-login link (`?v=<versionId>`) that shows a version's saved line items, prices and totals as plain tables, with a CSV download. The `?v=` parameter is handled in `index.tsx` before login, so the share page never mounts the app or its store.
 - **Enterprise-Grade Security:** Enforces strict data privacy. Supabase Row Level Security (RLS) ensures that user records and client datasets are aggressively isolated by account.
 
 ## 🏗 Architecture & Tech Stack
@@ -51,7 +53,7 @@ SwiftBQ is a professional Bill of Quantities (BQ) and Quotation management syste
 ## 🧠 State Management & Data Flow
 SwiftBQ employs a highly **Optimistic UI** driven by a centralized React Context (`AppContext`) inside `store.tsx`. 
 
-- **Independent Edit Buffers:** Instead of binding inputs directly to the main state, user edits are captured in isolated state dictionaries (e.g., `masterListEdits`, `versionEdits`, `bqItemEdits`, `bqStagedEdits`, `pendingProjectEdits`), plus a `pendingNewItemIds` set tracking BQ items created locally but not yet persisted to the database.
+- **Independent Edit Buffers:** Instead of binding inputs directly to the main state, user edits are captured in isolated state dictionaries (e.g., `masterListEdits`, `versionEdits`, `bqItemEdits`, `bqStagedEdits`), plus a `pendingNewItemIds` set tracking BQ items created locally but not yet persisted to the database.
 - **Conflict Resolution:** By buffering edits based on context, the system allows users to freely navigate between tabs without triggering race conditions or premature database writes.
 - **Transactional Commits:** Changes only hit the Supabase database when explicitly saved via `saveAllChanges()` or specific `commit` functions, allowing users to safely discard complex UI experiments without data corruption.
 

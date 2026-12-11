@@ -40,7 +40,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({
         currency: appSettings.currencySymbol,
         email: appSettings.companyEmail || '',
         bankName: appSettings.bankName,
-        bankAccount: appSettings.bankAccount
+        bankAccount: appSettings.bankAccount,
+        tnc: appSettings.defaultTnc || ''
     });
 
     // Sync local states if global state changes externally (though unlikely here)
@@ -56,7 +57,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({
             currency: appSettings.currencySymbol,
             email: appSettings.companyEmail || '',
             bankName: appSettings.bankName,
-            bankAccount: appSettings.bankAccount
+            bankAccount: appSettings.bankAccount,
+            tnc: appSettings.defaultTnc || ''
         });
     }, [appSettings]);
 
@@ -89,6 +91,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
         companyForm.email !== (appSettings.companyEmail || '') ||
         companyForm.bankName !== appSettings.bankName ||
         companyForm.bankAccount !== appSettings.bankAccount ||
+        companyForm.tnc !== (appSettings.defaultTnc || '') ||
         logoFile !== null ||
         (logoPreview !== (appSettings.companyLogo || null)); // Handle removal case
 
@@ -139,7 +142,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({
             companyEmail: companyForm.email,
             bankName: companyForm.bankName,
             bankAccount: companyForm.bankAccount,
-            companyLogo: finalLogoUrl
+            companyLogo: finalLogoUrl,
+            defaultTnc: companyForm.tnc
         });
 
         // Reset local logo file state
@@ -411,6 +415,18 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                                 className="w-full bg-gray-50 dark:bg-slate-700/50 border border-gray-200 dark:border-slate-600 rounded-lg px-4 py-2 text-slate-800 dark:text-white focus:ring-2 focus:ring-primary-500 focus:outline-none resize-none"
                             />
                         </div>
+                        {/* Per-account template, copied into a quotation only when a NEW project is created
+                            (addProject). Editing it never changes existing quotations. Plain text only. */}
+                        <div className="md:col-span-2">
+                            <label className="block text-sm font-medium text-slate-500 dark:text-slate-400 mb-1">Default Terms &amp; Conditions (template)</label>
+                            <textarea
+                                value={companyForm.tnc}
+                                onChange={(e) => setCompanyForm({ ...companyForm, tnc: e.target.value })}
+                                rows={8}
+                                className="w-full bg-gray-50 dark:bg-slate-700/50 border border-gray-200 dark:border-slate-600 rounded-lg px-4 py-2 text-slate-800 dark:text-white focus:ring-2 focus:ring-primary-500 focus:outline-none resize-y"
+                            />
+                            <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">Applied to new projects only. Existing quotations are not changed and can still be edited individually on the Quotation page.</p>
+                        </div>
                         <div className="md:col-span-2">
                             <label className="block text-sm font-medium text-slate-500 dark:text-slate-400 mb-2">Company Logo</label>
                             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
@@ -581,7 +597,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                             </div>
                         </div>
                         <div className="px-3 py-1 bg-gray-100 dark:bg-slate-700 rounded-full border border-gray-200 dark:border-slate-600">
-                            <span className="text-slate-700 dark:text-slate-300 text-sm font-mono font-bold">Beta 3.9.5</span>
+                            <span className="text-slate-700 dark:text-slate-300 text-sm font-mono font-bold">Beta 3.9.8</span>
                         </div>
                     </div>
                 </div>

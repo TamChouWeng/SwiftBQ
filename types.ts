@@ -60,6 +60,8 @@ export interface ProjectVersion {
   snapshotLoaded?: boolean;
   termsConditions?: string; // Dynamic T&C
   quoteNo?: string | null; // Per-version quotation number; null = legacy version, shows project.quoteId
+  discount?: number; // Special Discount (RM amount) for this version (Beta 3.9.7+)
+  sst?: number; // Quotation SST % (0/6/8/10) for this version. Not the item-level `sst` pricing factor.
 }
 
 export interface Project {
@@ -73,8 +75,10 @@ export interface Project {
   validityPeriod: string;
   quoteId: string | null; // Legacy number; new projects (Beta 3.9.4+) store null
   versions: ProjectVersion[]; // New: List of versions
-  discount?: number; // Special Discount
-  sst?: number; // SST Percentage
+  // Legacy, read-only since Beta 3.9.7: discount and SST now live on each version.
+  // projects.discount / projects.sst are kept in the DB for rollback and never written by the app.
+  discount?: number;
+  sst?: number;
 }
 
 export interface BQItem {
