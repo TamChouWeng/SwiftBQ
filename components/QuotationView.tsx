@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef, useLayoutEffect } from 'react';
-import { Download, FileText, AlertCircle, ArrowLeft, Search, Calendar, Clock, User, ChevronDown, Save, RotateCcw, ArrowUpDown } from 'lucide-react';
+import { Download, FileText, AlertCircle, ArrowLeft, Search, Calendar, Clock, User, ChevronDown, Save, RotateCcw, ArrowUpDown, Link2 } from 'lucide-react';
 import { useAppStore, getQuoteNo } from '../store';
 import { AppLanguage, BQItem } from '../types';
 import { TRANSLATIONS } from '../constants';
@@ -87,8 +87,6 @@ const QuotationView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
         versionEdits,
         bqItemEdits,
         setBQItemEdit,
-        pendingProjectEdits,
-        setPendingProjectEdit,
         projectsLoadError,
         retryFetchProjects,
     } = useAppStore();
@@ -119,14 +117,16 @@ const QuotationView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
         }
     }, [activeProject, currentVersionId]);
 
-    // Keep localDiscount in sync:
-    // 1. When project changes or after discardAllChanges resets pendingProjectEdits
-    // 2. Prefer pendingProjectEdits (buffered unsaved value) over the committed DB value
+    // Discount and SST are per version (Beta 3.9.7): everything below follows the selected version.
+    const selectedVersion = activeProject?.versions.find(v => v.id === selectedVersionId);
+
+    // Keep localDiscount in sync when the selected version, its saved discount or the buffered
+    // versionEdits change (the last also covers Undo, which clears versionEdits).
+    // The unsaved value in versionEdits wins over the saved one.
     useEffect(() => {
-        const pending = currentProjectId ? pendingProjectEdits[currentProjectId]?.discount : undefined;
-        const committed = activeProject?.discount ?? 0;
-        setLocalDiscount((pending !== undefined ? pending : committed).toString());
-    }, [activeProject?.id, activeProject?.discount, pendingProjectEdits]);
+        const discount = (selectedVersionId ? versionEdits[selectedVersionId]?.discount : undefined) ?? selectedVersion?.discount ?? 0;
+        setLocalDiscount(discount.toString());
+    }, [selectedVersionId, selectedVersion?.discount, versionEdits]);
 
     // Compute Display Terms
     const displayTerms = useMemo(() => {
@@ -176,12 +176,21 @@ const QuotationView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
         });
     }, [bqItems, currentProjectId, selectedVersionId, activeProject]);
 
+    // Version data link: copies and opens ?v=<selected version id>. pathname keeps the
+    // /SwiftBQ/ base so the same link works on GitHub Pages and in local vite dev.
+    const handleCopyDataLink = async () => {
+        if (!selectedVersionId) return;
+        const url = `${window.location.origin}${window.location.pathname}?v=${selectedVersionId}`;
+        try { await navigator.clipboard.writeText(url); } catch { window.prompt('Copy this link:', url); }
+        window.open(url, '_blank', 'noopener');
+    };
+
     // Calculate totals including discount
     const { subtotal, grandTotal, discount } = currentProjectId && selectedVersionId
         ? getProjectTotal(currentProjectId, selectedVersionId)
         : { subtotal: 0, grandTotal: 0, discount: 0 };
-    // Use effectiveDiscount (pending buffer) so the totals panel updates live while typing
-    // without needing a DB write. effectiveDiscount is defined below after pendingProjectEdits.
+    // Use effectiveDiscount (buffered versionEdits value) so the totals panel updates live while
+    // typing without needing a DB write. effectiveDiscount is defined below.
 
     // Separate Standard and Optional Items
     const standardItems = useMemo(() => activeItems.filter(item => !item.isOptional), [activeItems]);
@@ -221,35 +230,25 @@ const QuotationView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
 
     }, [projects, searchQuery, sortConfig]);
 
-    // Buffer discount in the store's pendingProjectEdits so saveAllChanges / discardAllChanges
-    // correctly include or drop the change. No direct DB write here.
+    // Buffer discount / SST in the selected version's versionEdits so saveAllChanges /
+    // discardAllChanges include or drop the change. No direct DB write here.
     const handleDiscountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const raw = e.target.value;
         setLocalDiscount(raw); // update visual input immediately
-        if (!activeProject) return;
+        if (!selectedVersionId) return;
         const val = parseFloat(raw);
-        setPendingProjectEdit(activeProject.id, { discount: isNaN(val) ? 0 : val });
+        setVersionEdit(selectedVersionId, { discount: isNaN(val) ? 0 : val });
     };
 
-    // Effective discount for live totals: prefer buffered pending value over committed value
-    const effectiveDiscount = (() => {
-        if (!currentProjectId) return 0;
-        const pending = pendingProjectEdits[currentProjectId]?.discount;
-        if (pending !== undefined) return pending;
-        return activeProject?.discount ?? 0;
-    })();
+    // Effective values for live totals, PDF and the SST select: unsaved edit first, then saved.
+    const effectiveDiscount = (selectedVersionId ? versionEdits[selectedVersionId]?.discount : undefined) ?? selectedVersion?.discount ?? 0;
 
     const handleSSTChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-        if (!activeProject) return;
-        setPendingProjectEdit(activeProject.id, { sst: Number(e.target.value) });
+        if (!selectedVersionId) return;
+        setVersionEdit(selectedVersionId, { sst: Number(e.target.value) });
     };
 
-    const effectiveSST = (() => {
-        if (!currentProjectId) return 0;
-        const pending = pendingProjectEdits[currentProjectId]?.sst;
-        if (pending !== undefined) return pending;
-        return activeProject?.sst ?? 0;
-    })();
+    const effectiveSST = (selectedVersionId ? versionEdits[selectedVersionId]?.sst : undefined) ?? selectedVersion?.sst ?? 0;
 
     // --- Pagination Logic ---
     const pages = useMemo(() => {
@@ -730,7 +729,9 @@ const QuotationView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
             // Terms Content
             doc.setFontSize(8);
             doc.setFont('helvetica', 'normal');
-            const termsLines = doc.splitTextToSize(displayTerms || 'N/A', contentWidth);
+            // ponytail: older templates used a run of ~60 spaces to fake a line break before "Payment Terms";
+            // print any run of 10+ spaces as a real line break (PDF only, stored text untouched).
+            const termsLines = doc.splitTextToSize((displayTerms || 'N/A').replace(/ {10,}/g, '\n'), contentWidth);
             doc.text(termsLines, marginLeft, currentY);
             currentY += (termsLines.length * 4) + 1;
 
@@ -1066,6 +1067,19 @@ const QuotationView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
                             title="Save Changes"
                         >
                             <Save size={20} />
+                        </button>
+
+                        {/* Data Link Button: disabled with unsaved changes, because the link shows saved data only */}
+                        <button
+                            onClick={handleCopyDataLink}
+                            disabled={hasUnsavedChanges || !selectedVersionId}
+                            className={`w-10 h-10 flex items-center justify-center rounded-lg shadow-lg transition-colors ${hasUnsavedChanges || !selectedVersionId
+                                ? 'bg-gray-300 dark:bg-slate-700 text-gray-500 dark:text-slate-500 cursor-not-allowed'
+                                : 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-100'
+                                }`}
+                            title={hasUnsavedChanges ? 'Save changes to enable the data link' : 'Copy & open data link'}
+                        >
+                            <Link2 size={20} />
                         </button>
 
                         {/* Export Button */}

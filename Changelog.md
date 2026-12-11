@@ -2,6 +2,30 @@
 
 All notable changes to SwiftBQ will be documented in this file.
 
+## [Beta 3.9.8]
+
+### Version Data Link
+- **Shareable Version Link**: A new link button in the Quotation View (next to Export) copies and opens `…/SwiftBQ/?v=<version id>` for the selected version. Each version has its own link.
+- **Read-only, no login**: The link opens in any browser without logging in and shows that version's saved line items (with FOB, DDP, SP and RSP prices), subtotal, discount, SST and grand total as plain tables. It never writes anything. Cost columns are included, so share it inside the company only.
+- **Saved data only**: The button is disabled while there are unsaved changes, the same as Export PDF. The link always shows the version's current saved data.
+- **CSV download**: A Download CSV button on the link page exports the same data (UTF-8, opens correctly in Excel) for side-by-side version comparison.
+
+## [Beta 3.9.7]
+
+### Discount and SST per Version
+- **Per-Version Discount and SST**: Each version now has its own Special Discount (RM amount) and SST % (0 / 6 / 8 / 10), stored on `project_versions`. Both are still edited on the Quotation page for the selected version; the calculation is unchanged (Subtotal − Discount, then SST on top).
+- **Existing Quotations Unchanged**: Each project's previous discount and SST were copied into all of its versions, so every existing quotation shows the same totals as before. `projects.discount` / `projects.sst` are no longer written (kept for rollback).
+- **Copy Version / Duplicate Project**: Copy Version copies the source version's saved discount and SST (and T&C, prices and quantities) from the server; Duplicate Project copies each version's own discount and SST. After copying, each version is edited on its own.
+- **Save Before Copy**: Copy Version with unsaved changes now asks "Save changes first?" (OK saves, then copies; Cancel does nothing).
+- **BQ Builder**: The read-only "Disc:" and GP / GP% follow the selected version. No other BQ Builder changes.
+
+## [Beta 3.9.6]
+
+### Default T&C Template in Settings
+- **Template Editor**: Settings → Company Information now has a "Default Terms & Conditions (template)" box. Each account keeps its own template (`profiles.default_tnc`). This release adds the editor; the Beta 3.8.4 note claiming it already existed was incorrect.
+- **New Projects Only**: The template is copied into a quotation when a new project is created. Existing quotations are never changed and stay editable on the Quotation page. Copy Version and Duplicate Project keep the source quotation's T&C.
+- **"Payment Terms" Line in the PDF**: Some templates (and quotations copied from them) use a long run of spaces to push "Payment Terms" onto a new line. The PDF now prints any run of 10 or more spaces in the T&C as a line break, so "Payment Terms" starts on its own line. Stored templates and quotations are not changed.
+
 ## [Beta 3.9.5]
 
 ### List Usability
@@ -84,7 +108,7 @@ All notable changes to SwiftBQ will be documented in this file.
 ### Default Terms & Conditions Feature
 - Added `default_tnc` column to `profiles` table with standardized T&C text.
 - Integrated default T&C into new project creation flow.
-- Updated UI to allow editing default T&C in Settings.
+- ~~Updated UI to allow editing default T&C in Settings.~~ (Correction: the Settings editor was not actually added until Beta 3.9.6.)
 - Ensured synchronization between DB and local state.
 
 ## [Beta 3.8.3]

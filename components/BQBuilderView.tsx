@@ -679,8 +679,15 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
         setIsProjectModalOpen(false);
     };
 
-    const handleCopyVersion = () => {
+    const handleCopyVersion = async () => {
         if (!activeProject || !currentVersionId) return;
+
+        // The copy is taken from the SAVED version on the server (createVersion), so unsaved
+        // edits (e.g. a new discount or SST) must be saved first or they wouldn't carry over.
+        if (hasUnsavedChanges) {
+            if (!window.confirm('You have unsaved changes. Save changes first?')) return;
+            await saveAllChanges();
+        }
 
         // Always derive the new name from how many versions currently exist, then bump
         // past any collision — regardless of what the source version is named — so

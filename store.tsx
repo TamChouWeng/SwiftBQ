@@ -96,8 +96,8 @@ export const mapProjectToDB = (project: Partial<Project>) => {
   if (project.date !== undefined) dbProject.date = project.date;
   if (project.validityPeriod !== undefined) dbProject.validity_period = project.validityPeriod;
   if (project.quoteId !== undefined) dbProject.quote_id = project.quoteId;
-  if (project.discount !== undefined) dbProject.discount = project.discount;
-  if (project.sst !== undefined) dbProject.sst = project.sst;
+  // discount / sst are deliberately NOT mapped: since Beta 3.9.7 they live on project_versions,
+  // and projects.discount / projects.sst are left untouched (kept only for rollback).
   return dbProject;
 };
 
@@ -110,6 +110,8 @@ export const mapVersionFromDB = (dbVersion: any): ProjectVersion => ({
   snapshotLoaded: 'master_list_snapshot' in dbVersion,
   termsConditions: dbVersion.terms_and_conditions || '',
   quoteNo: dbVersion.quote_no ?? null,
+  discount: Number(dbVersion.discount) || 0,
+  sst: Number(dbVersion.sst) || 0,
 });
 
 // Displayed quotation number: the version's own, else the legacy project number.
@@ -125,6 +127,9 @@ export const mapVersionToDB = (version: Partial<ProjectVersion>, projectId: stri
   if (version.masterSnapshot) dbVersion.master_list_snapshot = version.masterSnapshot;
   if (version.termsConditions !== undefined) dbVersion.terms_and_conditions = version.termsConditions;
   if (version.quoteNo !== undefined) dbVersion.quote_no = version.quoteNo;
+  // !== undefined, not truthiness: 0 is a valid discount and a valid SST %.
+  if (version.discount !== undefined) dbVersion.discount = version.discount;
+  if (version.sst !== undefined) dbVersion.sst = version.sst;
   return dbVersion;
 };
 
@@ -295,11 +300,6 @@ interface AppContextType {
   setBqStagedEdits: (edits: Record<string, Partial<MasterItem>>) => void;
   clearBqStagedEdits: () => void;
   commitBqStagedEdits: () => Promise<void>;
-
-  // Project-level Pending Edits (discount etc.) — buffered so saveAllChanges / discardAllChanges control them
-  pendingProjectEdits: Record<string, Partial<Project>>;
-  setPendingProjectEdit: (projectId: string, updates: Partial<Project>) => void;
-  discardPendingProjectEdits: () => void;
 
   hasUnsavedChanges: boolean;
   isSaving: boolean;
@@ -727,7 +727,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       .select(`
         *,
         project_versions (
-          id, project_id, version_name, created_at, terms_and_conditions, quote_no
+          id, project_id, version_name, created_at, terms_and_conditions, quote_no, discount, sst
         )
       `)
       .eq('user_id', user.id) // Filter by User
@@ -859,7 +859,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [versionEdits, setVersionEdits] = useState<Record<string, Partial<ProjectVersion>>>({});
   const [bqItemEdits, setBqItemEdits] = useState<Record<string, Partial<BQItem>>>({});
   const [bqStagedEdits, setBqStagedEdits] = useState<Record<string, Partial<MasterItem>>>({});
-  const [pendingProjectEdits, setPendingProjectEdits] = useState<Record<string, Partial<Project>>>({});
   // ponytail: ids of bq_items rows created locally this session but not yet persisted —
   // lets commitBQItemEdits know to insert (or silently discard) rather than update.
   const [pendingNewItemIds, setPendingNewItemIds] = useState<Set<string>>(new Set());
@@ -870,9 +869,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     Object.keys(versionEdits).length > 0 ||
     Object.keys(bqItemEdits).length > 0 ||
     Object.keys(bqStagedEdits).length > 0 ||
-    Object.keys(pendingProjectEdits).length > 0 ||
     pendingNewItemIds.size > 0,
-    [masterListEdits, versionEdits, bqItemEdits, bqStagedEdits, pendingProjectEdits, pendingNewItemIds]);
+    [masterListEdits, versionEdits, bqItemEdits, bqStagedEdits, pendingNewItemIds]);
 
   // Tracks an in-flight saveAllChanges()/commit* call. Edit buffers above are cleared
   // optimistically the instant Save is clicked — before the network write resolves — so
@@ -1299,22 +1297,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const sourceVersion = project.versions.find(v => v.id === sourceVersionId);
     if (!sourceVersion) return; // Should not happen
 
-    // The project list omits snapshots — read the source's from the server if it isn't loaded,
-    // otherwise the new version would be saved with an empty price list.
-    let sourceSnapshot = sourceVersion.masterSnapshot || [];
-    if (!sourceVersion.snapshotLoaded) {
-      const { data: srcRow, error: srcError } = await supabase
-        .from('project_versions')
-        .select('master_list_snapshot')
+    // Copy the source's SAVED data from the server, never from in-memory state. Copy Version
+    // first awaits saveAllChanges() in the same click handler, so `projects` / `bqItems` here
+    // are the stale pre-save render values: a just-saved discount, SST, T&C, catalog price or
+    // qty would silently not carry over. (duplicateProject reads from the server for the same reason.)
+    const [srcVersionRes, srcItemsRes] = await Promise.all([
+      supabase.from('project_versions')
+        .select('master_list_snapshot, terms_and_conditions, discount, sst')
         .eq('id', sourceVersionId)
-        .single();
-      if (srcError || !srcRow) {
-        console.error('createVersion: failed to read source snapshot', srcError);
-        alert('Could not create the version — please check your connection and try again.');
-        return;
-      }
-      sourceSnapshot = srcRow.master_list_snapshot || [];
+        .single(),
+      supabase.from('bq_items').select('*').eq('version_id', sourceVersionId)
+        .order('order_index', { ascending: true }).order('created_at', { ascending: true }),
+    ]);
+    if (srcVersionRes.error || !srcVersionRes.data || srcItemsRes.error || !srcItemsRes.data) {
+      console.error('createVersion: failed to read source version', srcVersionRes.error || srcItemsRes.error);
+      alert('Could not create the version — please check your connection and try again.');
+      return;
     }
+    const srcRow = srcVersionRes.data;
 
     // Every copied version gets its own new number from the counter.
     const quoteNo = await nextQuoteNo();
@@ -1327,8 +1327,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const dbVer = mapVersionToDB({
       id: explicitNewVersionId, // the caller already switched to this id
       name: newVersionName,
-      masterSnapshot: sourceSnapshot,
-      termsConditions: sourceVersion.termsConditions, // Copy T&C
+      masterSnapshot: srcRow.master_list_snapshot || [],
+      termsConditions: srcRow.terms_and_conditions || '', // Copy T&C
+      discount: Number(srcRow.discount) || 0, // Copy discount and SST (3.P7); edited separately afterwards
+      sst: Number(srcRow.sst) || 0,
       quoteNo
     }, projectId);
 
@@ -1342,14 +1344,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const newVer = mapVersionFromDB(vData);
 
-    // 2. Clone BQ Items
-    let sourceItems = bqItems.filter(item => item.projectId === projectId && item.versionId === sourceVersionId);
-    if (!loadedProjectIdsRef.current.has(projectId)) {
-      // Items for this project may not be loaded yet — copy what's saved on the server.
-      const { data: srcItems } = await supabase.from('bq_items').select('*').eq('version_id', sourceVersionId)
-        .order('order_index', { ascending: true }).order('created_at', { ascending: true });
-      if (srcItems) sourceItems = srcItems.map(mapBQItemFromDB);
-    }
+    // 2. Clone BQ Items (the saved ones, read above)
+    const sourceItems = srcItemsRes.data.map(mapBQItemFromDB);
     const newBqItems: BQItem[] = [];
 
     if (sourceItems.length > 0) {
@@ -1885,8 +1881,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // --- Calculations ---
   const getProjectTotal = (projectId: string, versionId: string) => {
     const project = projects.find(p => p.id === projectId);
-    const pendingDiscount = pendingProjectEdits[projectId]?.discount;
-    const discount = pendingDiscount !== undefined ? pendingDiscount : (project?.discount || 0);
+    const version = project?.versions.find(v => v.id === versionId);
+    // Per-version discount (Beta 3.9.7): unsaved edit first, then the saved value.
+    const discount = versionEdits[versionId]?.discount ?? version?.discount ?? 0;
     const projectItems = bqItems.filter(i => i.projectId === projectId && i.versionId === versionId && !i.isOptional);
 
     // Helper to extract value since rexRsp can be an object or a number
@@ -1896,7 +1893,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return 0;
     };
 
-    const version = project?.versions.find(v => v.id === versionId);
     const snapshot = version?.masterSnapshot || [];
 
     // Summation of REX TRSP
@@ -1994,7 +1990,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const { error: retryError } = await supabase.from('project_versions').update(dbUpdates).eq('id', versionId);
           if (retryError) console.error("Error saving version:", retryError);
         }
-      } else if (error) console.error("Error saving version T&C:", error);
+      } else if (error) console.error("Error saving version:", error);
     }
   };
 
@@ -2103,24 +2099,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await updateProjectSnapshot(currentProjectId, currentVersionId, updates);
   };
 
-  // --- Pending Project Edits (discount etc.) ---
-  const setPendingProjectEdit = (projectId: string, updates: Partial<Project>) => {
-    setPendingProjectEdits(prev => ({ ...prev, [projectId]: { ...prev[projectId], ...updates } }));
-  };
-
-  const commitPendingProjectEdits = async () => {
-    if (Object.keys(pendingProjectEdits).length === 0) return;
-    const editsToSave = { ...pendingProjectEdits };
-    setPendingProjectEdits({});
-    for (const [projectId, updates] of Object.entries(editsToSave)) {
-      await updateProject(projectId, updates);
-    }
-  };
-
-  const discardPendingProjectEdits = () => {
-    setPendingProjectEdits({});
-  };
-
   const saveAllChanges = async () => {
     if (isSaving) return; // prevent overlapping concurrent flushes
     setIsSaving(true);
@@ -2130,7 +2108,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         commitVersionEdits(),
         commitBQItemEdits(),
         commitBqStagedEdits(),
-        commitPendingProjectEdits(),
       ]);
     } finally {
       setIsSaving(false);
@@ -2142,7 +2119,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     discardVersionEdits();
     discardBQItemEdits();
     clearBqStagedEdits();
-    discardPendingProjectEdits();
   };
 
   return (
@@ -2164,7 +2140,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         versionEdits, setVersionEdit, commitVersionEdits, discardVersionEdits,
         bqItemEdits, setBQItemEdit, commitBQItemEdits, discardBQItemEdits,
         bqStagedEdits, setBqStagedEdits, clearBqStagedEdits, commitBqStagedEdits,
-        pendingProjectEdits, setPendingProjectEdit, discardPendingProjectEdits,
         hasUnsavedChanges, isSaving, saveAllChanges, discardAllChanges, refreshCurrentProject,
         projectsLoadError, retryFetchProjects: () => { fetchProjects(); },
         user, login, logout, updateUserProfile, updateCompanyProfile, uploadCompanyLogo, uploadProfileSignature
