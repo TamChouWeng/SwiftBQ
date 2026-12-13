@@ -2,6 +2,15 @@
 
 All notable changes to SwiftBQ will be documented in this file.
 
+## [Beta 3.9.9]
+
+### Critical Fix: Descriptions Reverting After Save
+- **Qty then Description**: In BQ Builder Catalog, changing an item's quantity and then its description made Save write the old description back, in both BQ Builder and the Quotation View. A quantity change now records only quantity and price fields, so the new description is saved.
+- **Many New Items at Once**: When several new items with edited descriptions were saved together, some kept their old description in the database (it showed correctly only until a refresh). Save now writes new items first, then the catalog edits, and waits for every write to finish.
+- **Background Refresh Overwriting a Save**: The automatic refresh when returning to the tab could land after a Save and put old data back on screen. Re-entering an item then created a duplicate row, and a just-deleted project could reappear. A refresh answer is now ignored if anything was edited, saved or deleted while it was loading.
+- **Failed Saves Are Shown**: If saving an item fails (for example on a dropped connection), an error message appears and the change stays unsaved so Save can be clicked again, instead of silently reverting on the next refresh.
+- Catalog saves now write only the changed columns of each item instead of the whole row.
+
 ## [Beta 3.9.8]
 
 ### Version Data Link
