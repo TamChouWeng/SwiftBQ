@@ -52,7 +52,6 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
         retryFetchProjects,
         bqStagedEdits,
         setBqStagedEdits,
-        bqItemEdits,
     } = useAppStore();
 
     const t = TRANSLATIONS[currentLanguage];
@@ -585,33 +584,9 @@ const BQBuilderView: React.FC<Props> = ({ currentLanguage, isSidebarOpen }) => {
         const masterItem = catalogSource.find(m => m.id === masterItemId);
         if (masterItem) {
             const staged = stagedEdits[masterItemId] || {};
-            const itemFromSnapshot = { ...masterItem, ...staged } as MasterItem;
-
-            // CONFLICT FIX: If item exists in BQ, prefer its current fields (like Description)
-            // UNLESS there is an explicit staged edit for that field in the Catalog.
-            // This prevents overwriting Quotation View edits when just changing Qty in Catalog.
-            const existingBQ = activeItemsMap.get(masterItemId);
-            let finalItem = itemFromSnapshot;
-
-            if (existingBQ) {
-                // Also check bqItemEdits for description the user typed in QV but hasn't saved yet.
-                // priority: staged catalog edit > pending QV edit > committed bqItems value
-                const pendingQVDesc = bqItemEdits[existingBQ.id]?.description;
-                const pendingQVUom = bqItemEdits[existingBQ.id]?.uom;
-
-                finalItem = {
-                    ...itemFromSnapshot,
-                    description: staged.description !== undefined
-                        ? staged.description
-                        : (pendingQVDesc !== undefined ? pendingQVDesc : existingBQ.description),
-                    uom: staged.uom !== undefined
-                        ? staged.uom
-                        : (pendingQVUom !== undefined ? pendingQVUom : existingBQ.uom),
-                    brand: (staged.brand !== undefined) ? staged.brand : existingBQ.brand,
-                };
-            }
-
-            syncMasterToBQ(activeProject.id, currentVersionId, finalItem, isNaN(val) ? 0 : val);
+            // Text fields only matter for a new row (insert); a qty change on an existing row
+            // stages numbers only (see syncMasterToBQ), so no merging with the BQ row is needed.
+            syncMasterToBQ(activeProject.id, currentVersionId, { ...masterItem, ...staged } as MasterItem, isNaN(val) ? 0 : val);
             // Note: syncMasterToBQ already writes directly to bq_items in DB.
             // Do NOT call saveAllChanges() here — it would flush bqItemEdits (QuotationView's
             // edit buffer) prematurely and race with the snapshot re-upload in commitBqStagedEdits.

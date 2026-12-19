@@ -15,7 +15,17 @@ if (!supabaseUrl || !supabaseAnonKey) {
   console.warn('Supabase URL or Anon Key is missing. Please check your .env.local file.');
 }
 
-export const supabase = createClient(supabaseUrl || '', supabaseAnonKey || '');
+// ponytail: every write request (non-GET) bumps writeSeq when it starts and when it ends, so a
+// background refresh can tell its answer overlapped a write and is stale (bug 3.9.9-3).
+let writeSeq = 0;
+const trackedFetch: typeof fetch = (input, init) => {
+  const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+  if (method === 'GET' || method === 'HEAD') return fetch(input, init);
+  writeSeq++;
+  return fetch(input, init).finally(() => { writeSeq++; });
+};
+
+export const supabase = createClient(supabaseUrl || '', supabaseAnonKey || '', { global: { fetch: trackedFetch } });
 
 export const DEFAULT_TERMS = `(1) No cancellation, suspension or variation of an accepted customer's order shall be valid unless agreed in writing by our company.
 (2) Any goods return request shall be reported within 30 days from date of invoice and we reserve the right to decide on the acceptance of the case.
@@ -494,6 +504,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return next;
   };
 
+  // Set each render below (hasUnsavedChanges || isSaving); read by isStale from async callbacks.
+  const busyRef = useRef(false);
+  // A background answer is stale if a write started/ended since its request, or local work is pending.
+  const isStale = (seq?: number) =>
+    seq !== undefined && (seq !== writeSeq || busyRef.current || writeQueueRef.current.size > 0);
+
   const updateUserProfile = async (updates: Partial<AppSettings>) => {
     // 1. Update Local App Settings
     setAppSettings(prev => ({ ...prev, ...updates }));
@@ -719,8 +735,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // price list, and embedding every one for every project made this query exceed Postgres'
   // statement timeout (57014) for users with many projects. Snapshots and BQ items are loaded
   // per project on open — see loadProjectData.
-  const fetchProjects = async (isRetry = false) => {
+  // `background` = the idle focus refresh: its answer is dropped if anything was written, edited or
+  // saved while it was in flight, instead of overwriting newer local state (bug 3.9.9-3).
+  const fetchProjects = async (isRetry = false, background = false) => {
     if (!user || !user.id) return;
+    const seq = background ? writeSeq : undefined;
 
     const { data: projectsData, error } = await supabase
       .from('projects')
@@ -738,12 +757,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       console.error('Error fetching projects:', error);
       // Keep whatever is already on screen; retry once on a statement timeout.
       if (error.code === '57014' && !isRetry) {
-        setTimeout(() => fetchProjects(true), 2000);
+        setTimeout(() => fetchProjects(true, background), 2000);
         return;
       }
       setProjectsLoadError('Could not load your projects — please check your connection and try again.');
       return;
     }
+    if (isStale(seq)) return;
 
     setProjectsLoadError(null);
     if (projectsData) {
@@ -765,7 +785,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     loadedProjectIdsRef.current.clear();
     if (currentProjectIdRef.current) {
-      loadProjectData(currentProjectIdRef.current);
+      loadProjectData(currentProjectIdRef.current, seq);
     }
   };
 
@@ -774,8 +794,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [bqItems, setBqItems] = useState<BQItem[]>([]);
 
   // Pulls one project's versions (including master_list_snapshot) and BQ items from the server.
-  // Returns false if either request failed.
-  const loadProjectData = async (projectId: string): Promise<boolean> => {
+  // Returns false if either request failed (or a background answer was dropped as stale).
+  const loadProjectData = async (projectId: string, seq?: number): Promise<boolean> => {
     const [versionsRes, itemsRes] = await Promise.all([
       supabase
         .from('project_versions')
@@ -789,6 +809,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         .order('order_index', { ascending: true }) // Preserve drag order
         .order('created_at', { ascending: true }), // Deterministic tiebreaker
     ]);
+    if (isStale(seq)) return false;
 
     if (versionsRes.error) console.error('Error loading versions:', versionsRes.error);
     if (itemsRes.error) console.error('Error loading BQ items:', itemsRes.error);
@@ -876,6 +897,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // optimistically the instant Save is clicked — before the network write resolves — so
   // hasUnsavedChanges alone can't tell the idle-refetch below that a save is still in flight.
   const [isSaving, setIsSaving] = useState(false);
+  busyRef.current = hasUnsavedChanges || isSaving;
 
   // Projects/BQ items are only fetched once per login (see effects above), so a tab left
   // open overnight — or a second device — drifts out of sync with what other sessions saved.
@@ -889,7 +911,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (hasUnsavedChanges || isSaving || writeQueueRef.current.size > 0) return;
       if (Date.now() - lastFetch < 30000) return;
       lastFetch = Date.now();
-      fetchProjects(); // also re-pulls the open project's versions and BQ items
+      fetchProjects(false, true); // also re-pulls the open project's versions and BQ items
     };
     window.addEventListener('focus', refetchIfIdle);
     document.addEventListener('visibilitychange', refetchIfIdle);
@@ -1425,77 +1447,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return p;
     }));
 
-    // 2. Sync ALL fields (text + pricing) of BQ Items from the master snapshot —
-    //    only triggered when user explicitly saves via commitBqStagedEdits (Save button / Save & Continue).
-    //    Text fields editable in QV (description, uom) are protected if there's a pending bqItemEdits entry.
-    setBqItems(prev => {
-      const updatesToProcess: BQItem[] = [];
-      const newItems = prev.map(item => {
-        if (item.projectId === projectId && item.versionId === versionId && item.masterId) {
-          const update = snapshotUpdates.find(u => u.id === item.masterId);
-          if (update) {
-            let newItem = { ...item };
+    // 2. Copy the saved catalog fields onto this version's BQ items (Save / Save & Continue only).
+    //    description/uom stay put while a QV edit for them is pending. Only the changed columns are
+    //    written, and the writes are awaited, so Save doesn't finish before they land (bug 3.9.9-2).
+    const patchFor = (item: BQItem): Partial<BQItem> | null => {
+      if (item.projectId !== projectId || item.versionId !== versionId || !item.masterId) return null;
+      const update = snapshotUpdates.find(u => u.id === item.masterId);
+      if (!update) return null;
+      const patch: Partial<BQItem> = {};
 
-            // --- Pricing fields ---
-            if (update.price !== undefined || update.rexRsp !== undefined) {
-              let rRsp = undefined;
-              if (update.rexRsp) {
-                if (typeof update.rexRsp === 'object' && 'value' in update.rexRsp) rRsp = update.rexRsp.value;
-                else if (typeof update.rexRsp === 'number') rRsp = update.rexRsp;
-              }
-              const newPrice = rRsp ?? update.price ?? item.price;
-              const safePrice = isNaN(newPrice) ? 0 : newPrice;
-              newItem.price = safePrice;
-              newItem.total = safePrice * item.qty;
-
-              if (update.rexRsp && typeof update.rexRsp === 'object') newItem.rexRsp = { ...item.rexRsp, ...update.rexRsp };
-              else if (typeof update.rexRsp === 'number') newItem.rexRsp = { value: update.rexRsp, strategy: 'MANUAL', manualOverride: update.rexRsp };
-            }
-            if (update.rexScDdp !== undefined) newItem.rexScDdp = update.rexScDdp;
-            if (update.rexSp !== undefined) newItem.rexSp = update.rexSp;
-            if (update.forex !== undefined) newItem.forex = update.forex;
-            if (update.sst !== undefined) newItem.sst = update.sst;
-            if (update.opta !== undefined) newItem.opta = update.opta;
-            if (update.rexScFob !== undefined) newItem.rexScFob = update.rexScFob;
-
-            // --- Text fields from catalog ---
-            // Protected: if QV has a pending (unsaved) edit for a field, the catalog value doesn't win.
-            const pendingQVEdits = bqItemEdits[item.id] || {};
-            if (update.itemName !== undefined) newItem.itemName = update.itemName;
-            if (update.category !== undefined) newItem.category = update.category;
-            if (update.brand !== undefined) newItem.brand = update.brand;
-            if (update.axsku !== undefined) newItem.axsku = update.axsku;
-            if (update.mpn !== undefined) newItem.mpn = update.mpn;
-            if (update.group !== undefined) newItem.group = update.group;
-            // description and uom: only update if QV doesn't have a pending override
-            if (update.description !== undefined && pendingQVEdits.description === undefined) {
-              newItem.description = update.description;
-            }
-            if (update.uom !== undefined && pendingQVEdits.uom === undefined) {
-              newItem.uom = update.uom;
-            }
-
-            updatesToProcess.push(newItem);
-            return newItem as BQItem;
-          }
+      if (update.price !== undefined || update.rexRsp !== undefined) {
+        let rRsp = undefined;
+        if (update.rexRsp) {
+          if (typeof update.rexRsp === 'object' && 'value' in update.rexRsp) rRsp = update.rexRsp.value;
+          else if (typeof update.rexRsp === 'number') rRsp = update.rexRsp;
         }
-        return item;
-      });
-
-      // DB writes — full row update for each changed item, excluding qty (user-owned, not a
-      // catalog field) and serialized per-row so this can't race ahead of a queued qty write.
-      for (const item of updatesToProcess) {
-        const dbItem = mapBQItemToDB(item);
-        delete dbItem.id;
-        delete dbItem.qty;
-        runExclusive(item.id, () => supabase.from('bq_items').update(dbItem).eq('id', item.id))
-          .then(({ error }) => {
-            if (error) console.error('Error updating BQ item during snapshot sync:', error);
-          });
+        const newPrice = rRsp ?? update.price ?? item.price;
+        patch.price = isNaN(newPrice) ? 0 : newPrice;
+        patch.total = patch.price * item.qty;
+        if (update.rexRsp && typeof update.rexRsp === 'object') patch.rexRsp = { ...item.rexRsp, ...update.rexRsp };
+        else if (typeof update.rexRsp === 'number') patch.rexRsp = { value: update.rexRsp, strategy: 'MANUAL', manualOverride: update.rexRsp };
       }
+      for (const k of ['rexScDdp', 'rexSp', 'forex', 'sst', 'opta', 'rexScFob', 'itemName', 'category', 'brand', 'axsku', 'mpn', 'group'] as const) {
+        if (update[k] !== undefined) (patch as any)[k] = update[k];
+      }
+      const pendingQVEdits = bqItemEdits[item.id] || {};
+      if (update.description !== undefined && pendingQVEdits.description === undefined) patch.description = update.description;
+      if (update.uom !== undefined && pendingQVEdits.uom === undefined) patch.uom = update.uom;
+      return Object.keys(patch).length ? patch : null;
+    };
 
-      return newItems;
-    });
+    setBqItems(prev => prev.map(item => {
+      const patch = patchFor(item);
+      return patch ? { ...item, ...patch } : item;
+    }));
+
+    const results = await Promise.all(bqItems.flatMap(item => {
+      const patch = patchFor(item);
+      return patch ? [runExclusive(item.id, () => supabase.from('bq_items').update(mapBQItemToDB(patch)).eq('id', item.id))
+        .catch(err => ({ error: err }))] : [];
+    }));
+    if (results.some(r => r.error)) {
+      console.error('Error updating BQ items during snapshot sync:', results.filter(r => r.error));
+      alert('Some item changes could not be saved — please check your connection, then Refresh and try again.');
+    }
   };
 
   const updateVersionName = async (projectId: string, versionId: string, name: string) => {
@@ -1739,29 +1734,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const updatedTotal = safePrice * safeQty;
 
       if (action === 'update' && existingItem) {
-        // For fields editable in QuotationView, prefer any pending (unsaved) QV edits over
-        // the incoming master values — otherwise changing Qty in BQBuilder overwrites what
-        // the user just typed in QV even before they've had a chance to save.
-        const pendingQVEdits = bqItemEdits[existingItem.id] || {};
-        const resolvedDescription = pendingQVEdits.description !== undefined
-          ? pendingQVEdits.description
-          : masterItem.description;
-        const resolvedUom = pendingQVEdits.uom !== undefined
-          ? pendingQVEdits.uom
-          : masterItem.uom;
-
+        // ponytail: a qty change stages numbers only. Text fields (description, uom, …) reach the
+        // row through commitBqStagedEdits → updateProjectSnapshot. Staging the current description
+        // here made Save treat it as a pending QV edit and write the OLD text back (bug 3.9.9-1).
         const fields: Partial<BQItem> = {
           qty: safeQty,
           price: safePrice,
           total: updatedTotal,
-          description: resolvedDescription,
-          uom: resolvedUom,
-          brand: masterItem.brand,
-          axsku: masterItem.axsku,
-          mpn: masterItem.mpn,
-          group: masterItem.group,
-          category: masterItem.category,
-          itemName: masterItem.itemName,
           rexScFob: masterItem.rexScFob,
           forex: masterItem.forex,
           sst: masterItem.sst,
@@ -2026,6 +2005,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPendingNewItemIds(new Set());
 
     const idsToRemoveLocally: string[] = [];
+    const failed: string[] = [];
     const idsToProcess = new Set<string>(Object.keys(editsToSave));
     newIdsToSave.forEach(id => idsToProcess.add(id));
 
@@ -2040,7 +2020,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const { error } = await runExclusive(itemId, () =>
             supabase.from('bq_items').insert(mapBQItemToDB({ ...liveItem, ...edits }))
           ).catch(err => ({ error: err }));
-          if (error) console.error('Error inserting BQ item:', error);
+          if (error) { console.error('Error inserting BQ item:', error); failed.push(itemId); }
         } else {
           idsToRemoveLocally.push(itemId);
         }
@@ -2051,7 +2031,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const { error } = await runExclusive(itemId, () =>
           supabase.from('bq_items').delete().eq('id', itemId)
         ).catch(err => ({ error: err }));
-        if (error) console.error('Error deleting BQ item:', error);
+        if (error) { console.error('Error deleting BQ item:', error); failed.push(itemId); }
         else idsToRemoveLocally.push(itemId);
         continue;
       }
@@ -2066,11 +2046,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const { error } = await runExclusive(itemId, () =>
         supabase.from('bq_items').update(dbUpdates).eq('id', itemId)
       ).catch(err => ({ error: err }));
-      if (error) console.error("Error saving BQ Item edits:", error);
+      if (error) { console.error("Error saving BQ Item edits:", error); failed.push(itemId); }
     }
 
     if (idsToRemoveLocally.length > 0) {
       setBqItems(prev => prev.filter(i => !idsToRemoveLocally.includes(i.id)));
+    }
+
+    // Failed writes go back into the buffers (still unsaved, Save stays enabled) instead of
+    // vanishing until the next reload.
+    if (failed.length > 0) {
+      setBqItemEdits(prev => {
+        const restored: Record<string, Partial<BQItem>> = {};
+        failed.forEach(id => { restored[id] = { ...(editsToSave[id] || {}), ...(prev[id] || {}) }; });
+        return { ...prev, ...restored };
+      });
+      setPendingNewItemIds(prev => new Set([...prev, ...failed.filter(id => newIdsToSave.has(id))]));
+      alert('Some changes could not be saved — please check your connection and click Save again.');
     }
   };
 
@@ -2103,12 +2095,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (isSaving) return; // prevent overlapping concurrent flushes
     setIsSaving(true);
     try {
-      await Promise.all([
-        commitMasterListEdits(),
-        commitVersionEdits(),
-        commitBQItemEdits(),
-        commitBqStagedEdits(),
-      ]);
+      // ponytail: BQ rows first (inserts/deletes/QV edits), then catalog edits — the catalog sync
+      // UPDATEs rows by id, so a new row must exist before it runs (bug 3.9.9-2).
+      await Promise.all([commitMasterListEdits(), commitVersionEdits()]);
+      await commitBQItemEdits();
+      await commitBqStagedEdits();
     } finally {
       setIsSaving(false);
     }
